@@ -317,7 +317,7 @@ function addCard(c){const o=dec(c);if(!o)return null;if(o.i===CUR)return{me:1};c
 function applyPend(){if(!PEND)return;const r=addCard(PEND);PEND=null;try{history.replaceState(null,'',location.pathname+location.search)}catch(e){}
  toast(!r?'Код не распознан':r.me?'Это твоя собственная карточка':'Добавлен в рейтинг: '+r.n);renderRank()}
 let DB=null,UID=null,BOARD=[],IS_OWNER=false,pushErr='',netOk=null,lastPub='',armed=null;
-function pushScore(){renderRank();accPush();if(!CUR)return;if(MODE=='ntfy'){const c=myCard(),k=c.n+'|'+c.s+'|'+c.b+'|'+S.c+'|'+S.own.length+'|'+myBadgeIdx().join(',');if(k!==lastPub){lastPub=k;pub(c).then(renderRank)}return}if(!DB||!UID)return;const c=myCard(),k=c.n+'|'+c.s+'|'+c.b+'|'+S.c+'|'+S.own.length+'|'+myBadgeIdx().join(',');if(k===lastPub)return;lastPub=k;
+function pushScore(){renderRank();accPush();if(!CUR)return;if(MODE=='ntfy'){const c=myCard(),k=c.n+'|'+c.s+'|'+c.b+'|'+S.c+'|'+S.own.length+'|'+myBadgeIdx().join(',');if(k!==lastPub){const dt=Date.now()-(window._lpt||0);if(dt>=90000){lastPub=k;window._lpt=Date.now();pub(c).then(renderRank)}else if(!window._lpw){window._lpw=setTimeout(()=>{window._lpw=0;pushScore()},90000-dt+500)}}return}if(!DB||!UID)return;const c=myCard(),k=c.n+'|'+c.s+'|'+c.b+'|'+S.c+'|'+S.own.length+'|'+myBadgeIdx().join(',');if(k===lastPub)return;lastPub=k;
  DB.doc('board/'+UID).set({name:c.n,score:c.s,best:c.b,coins:S.c,items:S.own.length,g:myBadgeIdx().join(','),t:Date.now()}).then(()=>{pushErr=''}).catch(e=>{pushErr=(e&&e.code)||'err'}).then(renderRank)}
 let syncing=false,cst=null;
 function cloudAcct(){if(!DB||!UID||!CUR||!ACC[CUR])return;clearTimeout(cst);cst=setTimeout(()=>{DB.doc('data/users/'+UID+'/acct').set({k:CUR,a:ACC[CUR]}).catch(()=>{})},1500)}
@@ -340,14 +340,21 @@ function mkBoard(){BOARD=Object.values(NT).map(o=>({id:o.i,name:o.n,score:o.s,be
 async function pub(c){try{const r=await fetch(NTFY,{method:'POST',body:JSON.stringify(c)});netOk=r.ok!==false}catch(e){netOk=false}}
 function startNtfy(){
  MODE='ntfy';mkBoard();{const h=$('#lkh');if(h)h.textContent='Аккаунт запоминается в этом браузере — не очищай данные сайта.'}
- ntSub();pushScore();setInterval(()=>{if(CUR){lastPub='';pushScore()}},600000);
+ ntSub();pushScore();setInterval(()=>{if(CUR){lastPub='';pushScore()}},300000);document.addEventListener('visibilitychange',()=>{if(!document.hidden){if(CUR){lastPub='';window._lpt=0;pushScore()}ntPoll()}});setInterval(ntPoll,25000);setTimeout(ntPoll,1500);
 }
+let NTLT=ld('vso_ntlt',0),ntBusy=false;
+function ntMsg(m){try{if(m.event!='message')return;if(+m.time>NTLT)NTLT=+m.time;const o=chk(JSON.parse(m.message));if(!o)return;
+ const old=NT[o.i];if(!old||o.t>=old.t){NT[o.i]=o;sv('vso_nt',NT);mkBoard();return true}}catch(x){}}
+let NTLP=0;async function ntPoll(){if(ntBusy||MODE!='ntfy'||!isFounder())return;NTLP=Date.now();ntBusy=true;
+ try{const r=await fetch(NTFY+'/json?poll=1&since='+(NTLT?Math.max(1,NTLT-30):'all'));const tx=await r.text();let ch=false;
+  for(const ln of tx.split('\n')){if(!ln.trim())continue;let m;try{m=JSON.parse(ln)}catch(e){continue}if(ntMsg(m))ch=true}
+  sv('vso_ntlt',NTLT);netOk=true;if(ch||true){mkBoard();if(!$('#rank').classList.contains('hide'))renderRank()}}catch(e){netOk=false}
+ ntBusy=false}
 function ntSub(){
  if(es||MODE!='ntfy'||!isFounder()||!window.EventSource)return;
  try{es=new EventSource(NTFY+'/sse?since=all');
   es.onopen=()=>{netOk=true;renderRank()};es.onerror=()=>{netOk=false;renderRank()};
-  es.onmessage=e=>{try{const m=JSON.parse(e.data);if(m.event!='message')return;const o=chk(JSON.parse(m.message));if(!o)return;
-   const old=NT[o.i];if(!old||o.t>=old.t){NT[o.i]=o;sv('vso_nt',NT);mkBoard();renderRank()}}catch(x){}};
+  es.onmessage=e=>{try{const m=JSON.parse(e.data);if(ntMsg(m)){mkBoard();renderRank()}}catch(x){}};
  }catch(x){netOk=false}
 }
 let syncP=null;function startSync(){return syncP||(syncP=_sync())}
@@ -373,7 +380,7 @@ function buildLb(){const me={id:UID||CUR,name:S.name,score:S.done.length,best:my
  lb.sort((x,y)=>(y.score-x.score)||(y.best-x.best))}
 function copyTxt(t){try{if(navigator.clipboard){navigator.clipboard.writeText(t);return true}}catch(e){}
  const x=document.createElement('textarea');x.value=t;document.body.append(x);x.select();let ok=false;try{ok=document.execCommand('copy')}catch(e){}x.remove();return ok}
-function renderRank(){
+function renderRank(){if(MODE=='ntfy'&&isFounder()&&!ntBusy&&Date.now()-NTLP>10000)setTimeout(ntPoll,0);
  const me=$('#me');me.textContent='';if(!CUR)return;
  const a=document.createElement('div');a.style.fontWeight='700';a.textContent=S.name;
  const b=document.createElement('div');b.className='meta';b.textContent='Верно решено вопросов: '+S.done.length+' из '+D.length+' · лучший тест: '+(S.best?Math.round(100*S.best.s/S.best.n)+'%':'—');
